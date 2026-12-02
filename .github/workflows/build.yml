@@ -1,0 +1,84 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.24.5"
+          channel: "stable"
+          cache: true
+
+      - name: Generate Android platform files and clean test folder
+        run: |
+          flutter create --platforms=android --org com.example.aivideostudio .
+          rm -rf test
+
+      - name: Configure Android permissions and manifest
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          manifest_path = Path("android/app/src/main/AndroidManifest.xml")
+          ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
+          tree = ET.parse(manifest_path)
+          root = tree.getroot()
+          ns = "{http://schemas.android.com/apk/res/android}"
+
+          needed = [
+              "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.READ_MEDIA_IMAGES",
+              "android.permission.READ_EXTERNAL_STORAGE",
+          ]
+          existing = {
+              elem.attrib.get(f"{ns}name")
+              for elem in root.findall("uses-permission")
+          }
+          for perm in needed:
+              if perm not in existing:
+                  el = ET.Element("uses-permission", {f"{ns}name": perm})
+                  root.insert(0, el)
+
+          app_el = root.find("application")
+          if app_el is not None:
+              app_el.set(f"{ns}label", "استوديو الفيديو")
+
+          tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
+          EOF
+
+      - name: Configure Gradle properties
+        run: |
+          cat <<'EOF' > android/gradle.properties
+          org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m
+          android.useAndroidX=true
+          android.enableJetifier=true
+          EOF
+
+      - name: Resolve dependencies and build release APK
+        run: |
+          flutter pub get
+          flutter build apk --release
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-video-studio-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
